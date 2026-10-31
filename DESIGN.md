@@ -355,3 +355,9 @@ and direct users to desktop keyboard settings. Configuration does not rebuild
 capture or interrupt a take. Mock tests cover reconfiguration, display updates,
 session filtering, unsupported configuration, and denied requests. The real
 backend's configuration dialog and persistence still require desktop validation.
+
+Preferences uses a resizable two-column form grouped into Recording and Keyboard
+shortcuts. Labels align beside their controls, the filename example stays under
+the pattern, and detailed pattern tokens are available in an expander. The form
+scrolls independently of the fixed Cancel/Save action area. Field mnemonics,
+Enter to save from the output entries, and Escape to cancel support keyboard use.
