@@ -2,6 +2,8 @@
 
 A crudely AI-slopped multitrack video recorder and screen capture tool.
 
+![StudioRecorder with synthetic test sources](screenshot.png)
+
 # What?
 
 This is a Linux tool to help me do workbench recordings. It captures all

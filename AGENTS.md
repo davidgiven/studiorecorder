@@ -14,6 +14,8 @@ See [README.md](README.md) for dependencies, usage, and checks, and [DESIGN.md](
 
 Do not update README.md with changes to the design unless explicitly asked to.
 
+Whenever the UI changes significantly, rebuild and run `./studio-recorder --test-sources`, capture a fresh screenshot of the application window, and replace `screenshot.png`. Keep the screenshot embedded in README.md immediately above the `What?` heading. Screenshot maintenance is authorized without a separate request to update README.md.
+
 ## Source layout and native APIs
 
 Application sources and VAPI declarations live in `src/`. Put each major class in its own file named after the class; trivial helpers may stay beside their users. Application types live at the top level without a custom application namespace. Keep external bindings grouped in `Native` and `V4L2`.
