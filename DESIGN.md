@@ -343,3 +343,15 @@ invalid session handles, cancellation during both requests, and session cleanup.
 The synthetic transport checks exercise repeated toggles through two finalized
 takes and rejection with all channels disabled. These checks do not validate a
 real desktop backend's consent dialog, key binding, or delivery while unfocused.
+
+File → Preferences displays the actual global recording shortcut and a Change
+button. Change opens the desktop's shortcut configuration dialog through
+GlobalShortcuts.ConfigureShortcuts (interface version 2). The desktop saves
+changes immediately, independently of the recording output form's Save/Cancel
+buttons. ShortcutsChanged notifications update the displayed trigger, including
+changes made in desktop settings. Unsupported configuration requests and other
+errors appear in Preferences; version-one backends retain their existing binding
+and direct users to desktop keyboard settings. Configuration does not rebuild
+capture or interrupt a take. Mock tests cover reconfiguration, display updates,
+session filtering, unsupported configuration, and denied requests. The real
+backend's configuration dialog and persistence still require desktop validation.

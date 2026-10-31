@@ -11,8 +11,77 @@ public class GlobalShortcuts : GLib.Object
     private uint response_subscription;
     private uint closed_subscription;
     private uint activated_subscription;
+    private uint changed_subscription;
     private bool closed;
     private bool bound;
+
+    /** Expose the desktop's actual trigger rather than the initially requested default. */
+    public string trigger_description
+    {
+        get;
+        private set;
+        default = "Setting up…";
+    }
+
+    /** Allow preferences to edit only an established, live shortcut session. */
+    public bool configuration_ready
+    {
+        get;
+        private set;
+    }
+
+    /** Ask the desktop to edit its saved binding without rebuilding capture or the session. */
+    public async void configure() throws Error
+    {
+        if (!configuration_ready || closed)
+            throw new IOError.NOT_INITIALIZED("The global recording shortcut is unavailable.");
+
+        // Configuration is desktop-owned and may complete through a later change notification.
+        try
+        {
+            yield connection.call(
+                /* bus_name= */ BUS,
+                /* object_path= */ PATH,
+                /* interface_name= */ INTERFACE,
+                /* method_name= */ "ConfigureShortcuts",
+                /* parameters= */ new Variant("(os@a{sv})", session, "", new VariantBuilder(new VariantType("a{sv}")).end()),
+                /* reply_type= */ new VariantType("()"),
+                /* flags= */ DBusCallFlags.NONE,
+                /* timeout_msec= */ 10000,
+                /* cancellable= */ cancellable);
+        }
+        catch (DBusError error)
+        {
+            // Version-one backends offer editing only through their own desktop settings.
+            if (error is DBusError.UNKNOWN_METHOD || error is DBusError.UNKNOWN_INTERFACE)
+                throw new IOError.NOT_SUPPORTED("This desktop cannot open the shortcut chooser here. Change the binding in your desktop’s keyboard settings.");
+            throw error;
+        }
+    }
+
+    /** Read one action's authoritative display text from a portal result or change notification. */
+    private void update_shortcuts(Variant shortcuts, bool replace_missing)
+    {
+        for (size_t i = 0; i < shortcuts.n_children(); i++)
+        {
+            var shortcut = shortcuts.get_child_value(i);
+            if (shortcut.get_child_value(0).get_string() != "toggle-recording")
+                continue;
+
+            // A backend may omit display text even though it accepted the action.
+            bound = true;
+            Variant? description = shortcut.get_child_value(1).lookup_value("trigger_description", new VariantType("s"));
+            trigger_description = description != null && description.get_string() != "" ? description.get_string() : "Not assigned";
+            return;
+        }
+
+        // Change notifications can describe only a subset of the session's actions.
+        if (replace_missing)
+        {
+            bound = false;
+            trigger_description = "Not assigned";
+        }
+    }
 
     /** Dispatch one portal activation on the GTK main context. */
     public signal void activated();
@@ -91,15 +160,28 @@ public class GlobalShortcuts : GLib.Object
                 }
             });
 
+        // Keep the preferences label synchronized with desktop-side edits.
+        changed_subscription = connection.signal_subscribe(
+            /* sender= */ BUS,
+            /* interface_name= */ INTERFACE,
+            /* member= */ "ShortcutsChanged",
+            /* object_path= */ PATH,
+            /* arg0= */ null,
+            /* flags= */ DBusSignalFlags.NONE,
+            /* callback= */ (conn, sender_name, path, iface, name, parameters) =>
+            {
+                if (!closed && parameters.get_child_value(0).get_string() == session)
+                    update_shortcuts(parameters.get_child_value(1), false);
+            });
+
         // A successful request may still omit the requested shortcut.
         Variant result = yield request("BindShortcuts");
         Variant? shortcuts = result.lookup_value("shortcuts", new VariantType("a(sa{sv})"));
         if (shortcuts != null)
-            for (size_t i = 0; i < shortcuts.n_children(); i++)
-                if (shortcuts.get_child_value(i).get_child_value(0).get_string() == "toggle-recording")
-                    bound = true;
+            update_shortcuts(shortcuts, true);
         if (!bound)
             throw new IOError.FAILED("The desktop did not bind the recording shortcut.");
+        configuration_ready = true;
     }
 
     /** Await a portal response without losing signals that arrive before the method reply. */
@@ -215,6 +297,8 @@ public class GlobalShortcuts : GLib.Object
 
         // Disconnect activation before cancelling setup or closing the session.
         bound = false;
+        configuration_ready = false;
+        trigger_description = "Unavailable";
         if (connection != null && activated_subscription != 0)
         {
             connection.signal_unsubscribe(activated_subscription);
@@ -226,6 +310,11 @@ public class GlobalShortcuts : GLib.Object
         {
             if (closed_subscription != 0)
                 connection.signal_unsubscribe(closed_subscription);
+            if (changed_subscription != 0)
+            {
+                connection.signal_unsubscribe(changed_subscription);
+                changed_subscription = 0;
+            }
             if (pending_request != null)
                 connection.call.begin(
                     /* bus_name= */ BUS,

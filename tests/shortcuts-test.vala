@@ -23,6 +23,7 @@ int main(string[] args)
     bool prepared = false;
     bool unavailable = false;
     bool completed = false;
+    bool configured = false;
     shortcuts.activated.connect(
         () => { activations++;
         });
@@ -45,8 +46,31 @@ int main(string[] args)
             try
             {
                 shortcuts.prepare.end(result);
-                assert(scenario == "early" || scenario == "late" || scenario == "closed" || scenario == "legacy");
+                assert(scenario == "early" || scenario == "late" || scenario == "closed" || scenario == "legacy" || scenario.has_prefix("configure"));
                 prepared = true;
+                assert(shortcuts.configuration_ready);
+                assert(shortcuts.trigger_description == "Meta+R");
+                if (scenario.has_prefix("configure"))
+                    shortcuts.configure.begin(
+                        /* callback= */ (object, result) =>
+                        {
+                            try
+                            {
+                                shortcuts.configure.end(result);
+                                assert(scenario == "configure");
+                            }
+                            catch (Error error)
+                            {
+                                if (scenario == "configure-legacy")
+                                    assert(error is IOError.NOT_SUPPORTED);
+                                else
+                                {
+                                    assert(scenario == "configure-denied");
+                                    assert(error is DBusError.ACCESS_DENIED);
+                                }
+                            }
+                            configured = true;
+                        });
             }
             catch (Error error)
             {
@@ -73,7 +97,14 @@ int main(string[] args)
             assert(completed);
             assert(activations == (prepared ? 1 : 0));
             assert(unavailable == (scenario == "closed"));
+            if (scenario.has_prefix("configure"))
+            {
+                assert(configured);
+                assert(shortcuts.trigger_description == (scenario == "configure" ? "Ctrl+Alt+R" : "Meta+R"));
+            }
             shortcuts.close();
+            assert(!shortcuts.configuration_ready);
+            assert(shortcuts.trigger_description == "Unavailable");
             shortcuts.close();
             Timeout.add(
                 /* interval= */ 100,

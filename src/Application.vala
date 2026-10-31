@@ -341,7 +341,7 @@ public class Application : GLib.Object
     {
         if (preferences_dialog == null)
         {
-            preferences_dialog = new PreferencesDialog(window, output);
+            preferences_dialog = new PreferencesDialog(window, output, global_shortcuts);
             preferences_dialog.accepted.connect(
                 /* handler= */ (updated) =>
                 {

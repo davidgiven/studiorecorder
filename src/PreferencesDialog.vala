@@ -1,6 +1,8 @@
-/** Edits the destination and filename pattern used for subsequent recording takes. */
+/** Edit recording output and open the desktop chooser for the global recording shortcut. */
 public class PreferencesDialog : Gtk.Window
 {
+    private GlobalShortcuts? shortcuts;
+    private Gtk.Button change_shortcut;
     private Gtk.Entry directory;
     private Gtk.Entry pattern;
     private Gtk.Label example;
@@ -9,10 +11,12 @@ public class PreferencesDialog : Gtk.Window
     /** Publish validated settings only after the user saves the dialog. */
     public signal void accepted(RecordingOutput output);
 
-    /** Build destination controls, pattern help, and a live filename example. */
-    public PreferencesDialog(Gtk.Window parent, RecordingOutput output)
+    /** Build recording output controls and the desktop-managed global shortcut editor. */
+    public PreferencesDialog(Gtk.Window parent, RecordingOutput output, GlobalShortcuts? shortcuts = null)
     {
         Object(title: "Preferences", transient_for: parent, modal: true, default_width: 620, resizable: false);
+
+        this.shortcuts = shortcuts;
 
         // Keep entries and their explanatory text inside a consistently padded content area.
         var content = new Gtk.Box(Gtk.Orientation.VERTICAL, 12)
@@ -63,6 +67,40 @@ public class PreferencesDialog : Gtk.Window
             {
                 xalign = 0, wrap = true, max_width_chars = 65
             });
+
+        // The desktop owns shortcut persistence, including changes made outside this dialog.
+        content.append(
+            /* child= */ new Gtk.Label("Global recording shortcut")
+            {
+                xalign = 0
+            });
+        var shortcut_row = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 12);
+        var shortcut_label = new Gtk.Label("Unavailable")
+        {
+            xalign = 0,
+            hexpand = true
+        };
+        change_shortcut = new Gtk.Button.with_label("Change…")
+        {
+            sensitive = false
+        };
+        if (shortcuts != null)
+        {
+            shortcuts.bind_property("trigger-description", shortcut_label, "label", BindingFlags.SYNC_CREATE);
+            shortcuts.bind_property("configuration-ready", change_shortcut, "sensitive", BindingFlags.SYNC_CREATE);
+        }
+        change_shortcut.clicked.connect(() => configure_shortcut.begin());
+        shortcut_row.append(shortcut_label);
+        shortcut_row.append(change_shortcut);
+        content.append(shortcut_row);
+        content.append(
+            /* child= */ new Gtk.Label("Choose the recording toggle in your desktop’s shortcut dialog. Shortcut changes are saved immediately by your desktop.")
+            {
+                xalign = 0,
+                wrap = true,
+                max_width_chars = 65
+            });
+
         error_label = new Gtk.Label(null)
         {
             xalign = 0, wrap = true, visible = false, max_width_chars = 65
@@ -89,6 +127,28 @@ public class PreferencesDialog : Gtk.Window
         // Show pattern errors immediately without writing preferences until Save is pressed.
         pattern.changed.connect(update_example);
         update_example();
+    }
+
+    /** Open the desktop shortcut editor and report unsupported or failed requests in this dialog. */
+    private async void configure_shortcut()
+    {
+        if (shortcuts == null)
+            return;
+        change_shortcut.sensitive = false;
+        error_label.visible = false;
+        try
+        {
+            yield shortcuts.configure();
+        }
+        catch (Error error)
+        {
+            error_label.label = error.message;
+            error_label.visible = true;
+        }
+        finally
+        {
+            change_shortcut.sensitive = shortcuts.configuration_ready;
+        }
     }
 
     /** Snapshot entry values without altering the active take's settings. */

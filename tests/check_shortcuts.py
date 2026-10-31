@@ -22,6 +22,7 @@ XML = """<node>
 <method name="Register"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method>
 </interface>
 <interface name="org.freedesktop.portal.GlobalShortcuts">
+<method name="ConfigureShortcuts"><arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method>
 <method name="CreateSession"><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
 <method name="BindShortcuts"><arg type="o" direction="in"/><arg type="a(sa{sv})" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
 </interface>
@@ -71,6 +72,20 @@ def method_call(conn, sender, path, interface, method, parameters, invocation):
             invocation.return_value(GLib.Variant("()", ()))
         return
     assert methods[0] == "Register"
+    if method == "ConfigureShortcuts":
+        assert values == (session, "", {})
+        if scenario == "configure-legacy":
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "Old portal")
+        elif scenario == "configure-denied":
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "Configuration denied")
+        else:
+            # Only this session's actual trigger should update the preferences label.
+            conn.emit_signal(sender, PATH, IFACE, "ShortcutsChanged", GLib.Variant(
+                "(oa(sa{sv}))", (session + "_other", [("toggle-recording", {"trigger_description": GLib.Variant("s", "Wrong shortcut")})])))
+            conn.emit_signal(sender, PATH, IFACE, "ShortcutsChanged", GLib.Variant(
+                "(oa(sa{sv}))", (session, [("toggle-recording", {"trigger_description": GLib.Variant("s", "Ctrl+Alt+R")})])))
+            invocation.return_value(GLib.Variant("()", ()))
+        return
     options = values[-1]
     sender_path = sender[1:].replace(".", "_")
     request_path = f"{PATH}/request/{sender_path}/{options['handle_token']}"
@@ -89,7 +104,7 @@ def method_call(conn, sender, path, interface, method, parameters, invocation):
         results["shortcuts"] = GLib.Variant("a(sa{sv})", [] if scenario == "empty" else [("toggle-recording", {"trigger_description": GLib.Variant("s", "Meta+R")})])
         if scenario == "bind-denied":
             response = 2
-        if scenario in ("early", "late", "closed", "legacy"):
+        if scenario in ("early", "late", "closed", "legacy", "configure", "configure-legacy", "configure-denied"):
             def activate():
                 emit_activation(sender, session + "_other", "toggle-recording")
                 emit_activation(sender, session, "other-action")
@@ -150,7 +165,7 @@ close_info = Gio.DBusNodeInfo.new_for_xml(CLOSE_XML)
 info = Gio.DBusNodeInfo.new_for_xml(XML)
 for interface in info.interfaces:
     connection.register_object(PATH, interface, method_call, None, None)
-for scenario in ("early", "late", "legacy", "denied", "bind-denied", "empty", "invalid", "cancel", "cancel-bind", "closed"):
+for scenario in ("early", "late", "legacy", "denied", "bind-denied", "empty", "invalid", "cancel", "cancel-bind", "closed", "configure", "configure-legacy", "configure-denied"):
     methods.clear()
     closed.clear()
     data_directory = tempfile.TemporaryDirectory(prefix="studio-shortcut-metadata-")
@@ -175,6 +190,8 @@ for scenario in ("early", "late", "legacy", "denied", "bind-denied", "empty", "i
     output = process.communicate()[0].decode()
     assert process.returncode == 0, f"{scenario}: {output}"
     assert "Session" in closed, (scenario, closed)
+    if scenario.startswith("configure"):
+        assert methods == ["Register", "CreateSession", "BindShortcuts", "ConfigureShortcuts"]
     if scenario in ("cancel", "cancel-bind"):
         assert "Request" in closed
     for registration in registrations:
