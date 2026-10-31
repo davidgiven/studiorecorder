@@ -304,8 +304,8 @@ private void test_transport()
                     }
                     else if (phase == 2 || phase == 4)
                     {
-                        app.play();
-                        app.play();
+                        app.toggle_recording();
+                        app.toggle_recording();
                         phase = 3;
                         start = 0;
                     }
@@ -323,8 +323,8 @@ private void test_transport()
                     if (Gst.Util.get_timestamp() - start > 400 * Gst.MSECOND)
                     {
                         recordings++;
-                        app.stop();
-                        app.stop();
+                        app.toggle_recording();
+                        app.toggle_recording();
                         phase = recordings == 1 ? 4 : 5;
                     }
                 }
@@ -566,7 +566,7 @@ private void test_channel_transport()
                         assert(app.set_record_enabled("test-video-0", false));
                         assert(app.set_record_enabled("test-video-1", false));
                         assert(app.set_record_enabled("desktop-screen", false));
-                        app.play();
+                        app.toggle_recording();
                         assert(app.transport_state == TransportState.PAUSED);
                         try
                         {

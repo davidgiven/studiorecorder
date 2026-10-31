@@ -61,6 +61,7 @@ public class Application : GLib.Object
     private WindowGeometry geometry = new WindowGeometry();
     private VideoControlsView? controls_view;
     private DesktopCapture? desktop;
+    private GlobalShortcuts? global_shortcuts;
     private Recorder? recorder;
     private List<Camera> cameras = new List<Camera> ();
     private List<Input> audio_sources = new List<Input> ();
@@ -453,6 +454,9 @@ public class Application : GLib.Object
         Idle.add(
             /* function= */ () =>
             {
+                // Synthetic and headless checks must not display desktop consent dialogs.
+                if (!synthetic && !headless)
+                    prepare_global_shortcuts.begin();
                 begin();
                 return Source.REMOVE;
             });
@@ -462,6 +466,41 @@ public class Application : GLib.Object
         Source.remove(interrupt);
         Source.remove(terminate);
         return exit_code;
+    }
+
+    /** Register the optional desktop shortcut without blocking capture startup. */
+    private async void prepare_global_shortcuts()
+    {
+        global_shortcuts = new GlobalShortcuts();
+        global_shortcuts.activated.connect(toggle_recording);
+        global_shortcuts.unavailable.connect(
+            /* handler= */ (message) =>
+            {
+                warning("%s", message);
+            });
+
+        // Portal availability and consent never determine capture readiness.
+        try
+        {
+            yield global_shortcuts.prepare();
+        }
+        catch (Error error)
+        {
+            global_shortcuts.close();
+            if (!exiting && state != TransportState.CLOSED)
+                warning("Global recording shortcut unavailable: %s", error.message);
+        }
+    }
+
+    /** Toggle only stable transport states, preserving normal Play and Stop guards. */
+    public void toggle_recording()
+    {
+        if (exiting)
+            return;
+        if (state == TransportState.PAUSED)
+            play();
+        else if (state == TransportState.RECORDING)
+            stop();
     }
 
     /** Start synthetic preview immediately or discover physical inputs on a worker thread. */
@@ -1341,6 +1380,8 @@ public class Application : GLib.Object
     {
         if (state == TransportState.CLOSED)
             return;
+        if (global_shortcuts != null)
+            global_shortcuts.close();
         remove_timer(ref startup_timer);
         remove_timer(ref stop_timer);
         remove_timer(ref duration_timer);
