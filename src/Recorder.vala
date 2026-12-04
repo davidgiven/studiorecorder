@@ -116,6 +116,29 @@ public class Recorder : GLib.Object
         }
     }
 
+    /** Keep missing or wrapped timestamps from becoming a shared Matroska cluster time. */
+    internal static void guard_mux_timestamps(Gst.Pad sink)
+    {
+        bool warned = false;
+        sink.add_probe(
+            /* mask= */ Gst.PadProbeType.BUFFER,
+            /* callback= */ (pad, info) =>
+            {
+                unowned Gst.Buffer? buffer = info.get_buffer();
+                if (buffer == null || (buffer.pts <= int64.MAX &&
+                                       (buffer.dts == Gst.CLOCK_TIME_NONE || buffer.dts <= int64.MAX)))
+                    return Gst.PadProbeReturn.OK;
+
+                // An absent DTS is normal for PCM. Every recorded buffer needs a valid PTS.
+                if (!warned)
+                {
+                    warning("Dropping buffers with invalid Matroska timestamps on %s.", pad.name);
+                    warned = true;
+                }
+                return Gst.PadProbeReturn.DROP;
+            });
+    }
+
     /** Request and retain a distinct Matroska pad for one video or audio track. */
     private void mux_track(Gst.Element tail, string kind) throws Error
     {
@@ -123,6 +146,7 @@ public class Recorder : GLib.Object
         if (pad == null)
             throw new RecorderError.FAILED("Cannot request %s mux pad", kind);
         requested_pads.append(pad);
+        guard_mux_timestamps(pad);
         if (tail.get_static_pad("src").link(pad) != Gst.PadLinkReturn.OK)
             throw new RecorderError.FAILED("Cannot attach %s track", kind);
     }
@@ -157,11 +181,12 @@ public class Recorder : GLib.Object
             partial_path = final_path + ".partial";
             mux = make("matroskamux");
             // Streaming Matroska stays readable without a final duration/index trailer.
+            // Keep pipeline running times so offset subtraction cannot mask GST_CLOCK_TIME_NONE.
             mux.set(
                 /* first_property_name= */ "writing-app",
                 /* writing_app= */ "StudioRecorder (Vala)",
                 /* property_name= */ "offset-to-zero",
-                /* offset_to_zero= */ true,
+                /* offset_to_zero= */ false,
                 /* property_name= */ "streamable",
                 /* streamable= */ true);
             var sink = make("filesink");
