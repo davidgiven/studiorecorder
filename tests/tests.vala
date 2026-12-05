@@ -1147,6 +1147,51 @@ private void test_alsa_discovery()
     }
 }
 
+/** Verify invalid timestamps never reach the muxer's chain function and valid PCM still does. */
+private void test_mux_timestamps()
+{
+    var source = new Gst.Pad("test-source", Gst.PadDirection.SRC);
+    var sink = new Gst.Pad("test-mux", Gst.PadDirection.SINK);
+    sink.set_chain_function(
+        /* chain= */ (pad, parent, buffer) =>
+        {
+            assert(buffer.pts == 20 * Gst.MSECOND);
+            assert(buffer.dts == Gst.CLOCK_TIME_NONE);
+            return Gst.FlowReturn.CUSTOM_SUCCESS;
+        });
+    assert(source.set_active(true));
+    assert(sink.set_active(true));
+    assert(source.link(sink) == Gst.PadLinkReturn.OK);
+    Recorder.guard_mux_timestamps(sink);
+
+    // Establish the time segment before pushing the same kinds of buffers used by recording tracks.
+    var segment = new Gst.Segment();
+    segment.init(Gst.Format.TIME);
+    assert(source.push_event(new Gst.Event.stream_start("test-stream")));
+    assert(source.push_event(new Gst.Event.segment(segment)));
+    var missing = new Gst.Buffer();
+    missing.pts = Gst.CLOCK_TIME_NONE;
+    Test.expect_message(
+        /* log_domain= */ null,
+        /* log_level= */ LogLevelFlags.LEVEL_WARNING,
+        /* pattern= */ "*Dropping buffers with invalid Matroska timestamps*");
+    assert(source.push((owned) missing) == Gst.FlowReturn.OK);
+    Test.assert_expected_messages();
+
+    // A wrapped timestamp also gets dropped. PCM with a valid PTS and no DTS passes unchanged.
+    var wrapped = new Gst.Buffer();
+    wrapped.pts = Gst.CLOCK_TIME_NONE - 20 * Gst.MSECOND;
+    assert(source.push((owned) wrapped) == Gst.FlowReturn.OK);
+    var valid = new Gst.Buffer();
+    valid.pts = 20 * Gst.MSECOND;
+    valid.dts = Gst.CLOCK_TIME_NONE;
+    assert(source.push((owned) valid) == Gst.FlowReturn.CUSTOM_SUCCESS);
+
+    // Deactivate the pads after the synchronous pushes finish.
+    assert(source.set_active(false));
+    assert(sink.set_active(false));
+}
+
 /** Register and run the Vala unit and synthetic recording integration checks. */
 int main(string[] args)
 {
@@ -1157,6 +1202,7 @@ int main(string[] args)
     Test.add_func("/studio/video-modes", test_video_modes);
     Test.add_func("/studio/preferences", test_preferences);
     Test.add_func("/studio/recording-output", test_recording_output);
+    Test.add_func("/studio/mux-timestamps", test_mux_timestamps);
     Test.add_func("/studio/native-audio", test_native_audio);
     Test.add_func("/studio/alsa-discovery", test_alsa_discovery);
     Test.add_func("/studio/layout-preferences", test_layout_preferences);

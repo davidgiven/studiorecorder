@@ -1,6 +1,7 @@
 /** Owns PipeWire device discovery and matches camera microphones conservatively by physical USB identity. */
 public class Registry : GLib.Object
 {
+    private const string PIPEWIRE_PROVIDER = "pipewiredeviceprovider";
     private Gst.DeviceProvider? provider;
     public List<Input> audio_sources = new List<Input> ();
 
@@ -119,12 +120,54 @@ public class Registry : GLib.Object
         return input;
     }
 
+    /** Distinguish an unavailable plugin, a missing provider, and a provider that cannot start. */
+    private static Gst.DeviceProvider start_pipewire() throws Error
+    {
+        var factory = Gst.DeviceProviderFactory.find(PIPEWIRE_PROVIDER);
+        var registry = Gst.Registry.get();
+        // A plugin rejected during scanning can still be listed under its library basename.
+        var plugin = factory?.get_plugin() ?? registry.find_plugin("pipewire") ?? registry.lookup("libgstpipewire.so");
+        if (plugin == null)
+            throw new RecorderError.FAILED(
+                /* message= */ "PipeWire discovery failed because GStreamer could not find its PipeWire plugin. Install or verify the GStreamer PipeWire plugin (gstreamer1.0-pipewire on Debian and Ubuntu). GST_DEBUG=GST_PLUGIN_LOADING:5 can show plugin search and loading errors.");
+
+        // Load a dynamic plugin by filename so GStreamer returns the loader's error.
+        string? filename = plugin.get_filename();
+        if (!plugin.is_loaded() && filename != null)
+        {
+            try
+            {
+                Gst.Plugin.load_file(filename);
+            }
+            catch (Error error)
+            {
+                throw new RecorderError.FAILED(
+                    /* message= */ "PipeWire discovery failed while loading GStreamer plugin %s: %s",
+                    /* plugin_filename= */ filename,
+                    /* loader_error= */ error.message);
+            }
+        }
+
+        // Look up the provider again after loading the plugin in case it registered new features.
+        var device_provider = Gst.DeviceProviderFactory.get_by_name(PIPEWIRE_PROVIDER);
+        if (device_provider == null)
+            throw new RecorderError.FAILED("The GStreamer PipeWire plugin is registered, but its pipewiredeviceprovider could not be created.");
+
+        // The start API returns only a boolean. PipeWire and GStreamer can log the underlying error.
+        if (!device_provider.start())
+        {
+            string remote = Environment.get_variable("PIPEWIRE_REMOTE") ?? "";
+            throw new RecorderError.FAILED(
+                /* message= */ "GStreamer loaded pipewiredeviceprovider, but it failed to start (PIPEWIRE_REMOTE=%s). Run pw-cli info 0 to check the connection from this session. For startup details, relaunch with PIPEWIRE_DEBUG=4 GST_DEBUG=pipewire:5.",
+                /* remote= */ remote.length > 0 ? remote : "(unset or empty)");
+        }
+        return device_provider;
+    }
+
     /** Enumerate PipeWire inputs and assign microphones only when physical identity matches uniquely. */
     public List<Camera> discover() throws Error
     {
-        provider = Gst.DeviceProviderFactory.get_by_name("pipewiredeviceprovider");
-        if (provider == null || !provider.start())
-            throw new RecorderError.FAILED("PipeWire discovery unavailable. Check the service and GStreamer plugin.");
+        provider = start_pipewire();
 
         // Enumerate one backend and suppress duplicate inputs and output-monitor sources.
         var videos = new List<Input> ();

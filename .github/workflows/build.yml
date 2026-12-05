@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Check out source
@@ -27,6 +27,9 @@ jobs:
             libadwaita-1-dev \
             libpanel-dev \
             libgstreamer1.0-dev \
+            gstreamer1.0-alsa \
+            gstreamer1.0-gtk4 \
+            gstreamer1.0-pipewire \
             libglib2.0-dev \
             libx11-dev \
             linux-libc-dev
